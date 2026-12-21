@@ -1,7 +1,10 @@
 {
   "name": "dsh-xiangqi",
-  "version": "0.6.0",
+  "version": "0.6.1",
   "private": false,
+  "publishConfig": {
+    "access": "public"
+  },
   "type": "module",
   "description": "DeepSeek Harness（DSH）中国象棋原生插件：纯规则引擎裁决、零本地搜索引擎评分、双会话机机对战、交互式 SVG 棋盘与 dsh-soul-md 人设卡集成。",
   "icon": "icon.svg",
@@ -21,6 +24,7 @@
     "lib",
     "client",
     "README.md",
+    "README.en.md",
     "CHANGELOG.md",
     "LICENSE"
   ],
@@ -45,11 +49,12 @@
   "license": "MIT",
   "engines": {
     "node": ">=20.18",
-    "dsh": ">=0.2.0-rc.2"
+    "dsh": ">=0.2.0-rc.2 || >=0.2.1-rc.1 || >=0.2.2-rc.1"
   },
   "dsh": {
+    "manifestVersion": 1,
     "engines": {
-      "dsh": ">=0.2.0-rc.2"
+      "dsh": ">=0.2.0-rc.2 || >=0.2.1-rc.1 || >=0.2.2-rc.1"
     },
     "bundle": {
       "patch": "./cordis.patch.yml"
@@ -65,7 +70,7 @@
       ]
     },
     "compatibility": {
-      "dsh": ">=0.2.0-rc.2",
+      "dsh": ">=0.2.0-rc.2 || >=0.2.1-rc.1 || >=0.2.2-rc.1",
       "node": ">=20.18",
       "profiles": [
         "web",
@@ -74,7 +79,7 @@
     }
   },
   "peerDependencies": {
-    "@deepseek-ai/dsh": ">=0.2.0-rc.2",
+    "@deepseek-ai/dsh": ">=0.2.0-rc.2 || >=0.2.1-rc.1 || >=0.2.2-rc.1",
     "dsh-soul-md": ">=0.16.0",
     "react": "^18.2.0"
   },

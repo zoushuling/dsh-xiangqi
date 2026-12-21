@@ -21,18 +21,26 @@ window.__ModuleLoader__.load({
     const PLUGIN_ID = 'dsh-xiangqi';
     const TAB_KIND = 'xiangqi';
     const PANEL_ORDER = 65;
-    const API = '/api/dsh-xiangqi';
+    // 文档相对路径：同时兼容 DSH Web 根路径、子路径反向代理与 DSH Desktop Electron (__DSH_TRANSPORT__.fetch)
+    const API = 'api/dsh-xiangqi';
+
+    function transportFetch(input, init) {
+      const carrier = globalThis.__DSH_TRANSPORT__ && typeof globalThis.__DSH_TRANSPORT__.fetch === 'function'
+        ? globalThis.__DSH_TRANSPORT__.fetch
+        : null;
+      return carrier ? carrier(input, init) : globalThis.fetch(input, init);
+    }
 
     // ── HTTP & SSE 工具 ──────────────────────────────────────────────────
     async function apiGet(path) {
-      const res = await fetch(API + path, { headers: { accept: 'application/json' } });
+      const res = await transportFetch(API + path, { method: 'GET', headers: { accept: 'application/json' } });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
       return data;
     }
 
     async function apiPost(path, body) {
-      const res = await fetch(API + path, {
+      const res = await transportFetch(API + path, {
         method: 'POST',
         headers: { 'content-type': 'application/json', accept: 'application/json' },
         body: JSON.stringify(body || {}),
@@ -126,15 +134,80 @@ window.__ModuleLoader__.load({
       }, []);
     }
 
-    // ── 单例共享 SSE 事件订阅管理器 ────────────────────────────────────
+    // ── 单例共享 SSE 事件订阅管理器（兼容 Web EventSource 与 Desktop __DSH_TRANSPORT__.fetch）──
     const sharedEvents = {
       listeners: new Set(),
       es: null,
+      abortCtrl: null,
       pollTimer: null,
       reconnectTimer: null,
       backoffMs: 1000,
+      scheduleReconnect() {
+        if (this.listeners.size === 0 || this.reconnectTimer) return;
+        const wait = this.backoffMs;
+        this.backoffMs = Math.min(5000, this.backoffMs * 2);
+        this.reconnectTimer = setTimeout(() => {
+          this.reconnectTimer = null;
+          this.connect();
+        }, wait);
+      },
+      async connectViaTransport(carrier) {
+        const ctrl = new AbortController();
+        this.abortCtrl = ctrl;
+        try {
+          const res = await carrier(`${API}/events`, {
+            method: 'GET',
+            headers: { accept: 'text/event-stream' },
+            signal: ctrl.signal,
+          });
+          if (!res.ok || !res.body) throw new Error(`HTTP ${res.status}`);
+          this.backoffMs = 1000;
+          const reader = res.body.getReader();
+          const decoder = new TextDecoder();
+          let buf = '';
+          for (;;) {
+            const { done, value } = await reader.read();
+            if (done || ctrl.signal.aborted) break;
+            buf += decoder.decode(value, { stream: true });
+            const blocks = buf.split(/\r?\n\r?\n/);
+            buf = blocks.pop() || '';
+            for (const block of blocks) {
+              if (!block.trim()) continue;
+              let eventName = 'message';
+              const dataLines = [];
+              for (const line of block.split(/\r?\n/)) {
+                if (line.startsWith(':')) continue;
+                if (line.startsWith('event:')) eventName = line.slice(6).trim();
+                else if (line.startsWith('data:')) dataLines.push(line.slice(5).trimStart());
+              }
+              if (eventName === 'match-updated') {
+                let payload = {};
+                try {
+                  const raw = dataLines.join('\n');
+                  if (raw) payload = JSON.parse(raw);
+                } catch {
+                  /* ignore */
+                }
+                this.emit(payload);
+              }
+            }
+          }
+        } catch {
+          /* reconnect below unless aborted */
+        } finally {
+          if (this.abortCtrl === ctrl) this.abortCtrl = null;
+          if (!ctrl.signal.aborted) this.scheduleReconnect();
+        }
+      },
       connect() {
-        if (this.es || this.listeners.size === 0) return;
+        if (this.es || this.abortCtrl || this.listeners.size === 0) return;
+        const carrier = globalThis.__DSH_TRANSPORT__ && typeof globalThis.__DSH_TRANSPORT__.fetch === 'function'
+          ? globalThis.__DSH_TRANSPORT__.fetch
+          : null;
+        if (carrier) {
+          void this.connectViaTransport(carrier);
+          return;
+        }
         try {
           const es = new EventSource(`${API}/events`);
           this.es = es;
@@ -159,17 +232,36 @@ window.__ModuleLoader__.load({
               }
               this.es = null;
             }
-            if (this.listeners.size > 0 && !this.reconnectTimer) {
-              const wait = this.backoffMs;
-              this.backoffMs = Math.min(5000, this.backoffMs * 2);
-              this.reconnectTimer = setTimeout(() => {
-                this.reconnectTimer = null;
-                this.connect();
-              }, wait);
-            }
+            this.scheduleReconnect();
           };
         } catch {
           /* ignore */
+        }
+      },
+      disconnect() {
+        if (this.pollTimer) {
+          clearInterval(this.pollTimer);
+          this.pollTimer = null;
+        }
+        if (this.reconnectTimer) {
+          clearTimeout(this.reconnectTimer);
+          this.reconnectTimer = null;
+        }
+        if (this.abortCtrl) {
+          try {
+            this.abortCtrl.abort();
+          } catch {
+            /* ignore */
+          }
+          this.abortCtrl = null;
+        }
+        if (this.es) {
+          try {
+            this.es.close();
+          } catch {
+            /* ignore */
+          }
+          this.es = null;
         }
       },
       emit(payload) {
@@ -193,22 +285,7 @@ window.__ModuleLoader__.load({
         return () => {
           this.listeners.delete(fn);
           if (this.listeners.size === 0) {
-            if (this.pollTimer) {
-              clearInterval(this.pollTimer);
-              this.pollTimer = null;
-            }
-            if (this.reconnectTimer) {
-              clearTimeout(this.reconnectTimer);
-              this.reconnectTimer = null;
-            }
-            if (this.es) {
-              try {
-                this.es.close();
-              } catch {
-                /* ignore */
-              }
-              this.es = null;
-            }
+            this.disconnect();
           }
         };
       },
@@ -634,7 +711,7 @@ window.__ModuleLoader__.load({
         setSelectedFrom(null);
         setErr('');
         try {
-          await apiPost(`/matches/${encodeURIComponent(match.id)}/move`, { move: coord });
+          await apiPost('/match/move', { matchId: match.id, move: coord });
           await load();
         } catch (e) {
           setErr(e.message);
@@ -648,7 +725,7 @@ window.__ModuleLoader__.load({
         setBusy(true);
         setErr('');
         try {
-          await apiPost(`/matches/${encodeURIComponent(match.id)}/undo`, { steps: 1 });
+          await apiPost('/match/undo', { matchId: match.id, steps: 1 });
           setSelectedFrom(null);
           await load();
         } catch (e) {
@@ -663,7 +740,8 @@ window.__ModuleLoader__.load({
         setBusy(true);
         setErr('');
         try {
-          await apiPost(`/matches/${encodeURIComponent(match.id)}/resign`, {
+          await apiPost('/match/resign', {
+            matchId: match.id,
             winnerColor: binding?.agentSeat || 'black',
             reason: '玩家在棋盘认输',
           });
@@ -928,7 +1006,7 @@ window.__ModuleLoader__.load({
         }
         let cancelled = false;
         const seq = ++detailSeqRef.current;
-        apiGet(`/matches/${encodeURIComponent(selectedMatchId)}`)
+        apiGet(`/match?matchId=${encodeURIComponent(selectedMatchId)}`)
           .then((detail) => {
             if (cancelled || seq !== detailSeqRef.current) return;
             if (detail?.match) setActiveMatch(detail.match);
@@ -1023,7 +1101,7 @@ window.__ModuleLoader__.load({
         if (!activeMatch) return;
         setBusy(true);
         try {
-          const r = await apiPost(`/ai-match/${encodeURIComponent(activeMatch.id)}/${action}`, {});
+          const r = await apiPost('/ai-match/control', { matchId: activeMatch.id, action });
           setActiveMatch(r.match);
           refreshAll();
         } catch (e) {
@@ -1037,7 +1115,7 @@ window.__ModuleLoader__.load({
         if (!matchId) return;
         setBusy(true);
         try {
-          await apiPost(`/matches/${encodeURIComponent(matchId)}/delete`, {});
+          await apiPost('/match/delete', { matchId });
           setConfirmDeleteId('');
           if (selectedMatchId === matchId) {
             setSelectedFrom(null);
@@ -1075,7 +1153,7 @@ window.__ModuleLoader__.load({
         setBusy(true);
         setSelectedFrom(null);
         try {
-          const r = await apiPost(`/matches/${encodeURIComponent(activeMatch.id)}/move`, { move: coord });
+          const r = await apiPost('/match/move', { matchId: activeMatch.id, move: coord });
           setActiveMatch(r.match);
           refreshAll();
         } catch (e) {
@@ -1551,6 +1629,7 @@ window.__ModuleLoader__.load({
         }
 
         return () => {
+          sharedEvents.disconnect();
           for (const d of disposers.splice(0)) {
             try {
               if (typeof d === 'function') d();

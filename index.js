@@ -13,11 +13,11 @@ import { PersonaBridge } from './lib/persona-bridge.js';
 import { XiangqiOrchestrator } from './lib/orchestrator.js';
 import { registerTools } from './lib/tools.js';
 import { registerCommands } from './lib/commands.js';
-import { registerRoutes } from './lib/routes.js';
+import { registerFetchRoutes, registerRoutes } from './lib/routes.js';
 import { SIDE_CN } from './lib/rules.js';
 
 export const name = 'dsh-xiangqi';
-export const inject = ['tools', 'commands', 'webServer', 'systemPrompt'];
+export const inject = ['tools', 'commands', 'systemPrompt'];
 
 function makeServiceReader(ctx) {
   return (serviceName) => {
@@ -54,9 +54,27 @@ export function apply(ctx, config = {}) {
 
     disposers.push(registerTools(ctx, { store, orchestrator, getService }));
     disposers.push(registerCommands(ctx, { store, orchestrator }));
-    disposers.push(
-      registerRoutes(ctx, { store, personaBridge, orchestrator, logger: ctx?.logger }),
-    );
+    if (typeof ctx?.inject === 'function') {
+      const fork = ctx.inject(['connection'], (connCtx) => {
+        if (typeof connCtx?.effect === 'function') {
+          connCtx.effect(
+            () => registerFetchRoutes(connCtx, { store, personaBridge, orchestrator, logger: connCtx?.logger || ctx?.logger }),
+            'dsh-xiangqi: connection fetch routes',
+          );
+        } else {
+          registerFetchRoutes(connCtx, { store, personaBridge, orchestrator, logger: connCtx?.logger || ctx?.logger });
+        }
+      });
+      if (fork && typeof fork.dispose === 'function') {
+        disposers.push(() => fork.dispose());
+      } else if (typeof fork === 'function') {
+        disposers.push(fork);
+      }
+    } else {
+      disposers.push(
+        registerRoutes(ctx, { store, personaBridge, orchestrator, logger: ctx?.logger }),
+      );
+    }
 
     // 动态 runtime 上下文：仅对已绑定象棋对局的会话提供一行状态锚点（普通会话返回空串，保护 KV cache）
     if (ctx?.systemPrompt && typeof ctx.systemPrompt.context === 'function') {

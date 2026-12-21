@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { EventEmitter } from 'node:events';
+import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import { apply, inject, name } from '../index.js';
 import { applyMoveToGame, buildBoardPayload, createInitialGame, Eng, listLegalMoves } from '../lib/rules.js';
@@ -30,11 +30,29 @@ async function check(label, fn) {
   }
 }
 
-// ── 构造模拟 DSH 宿主环境 ───────────────────────────────────────────────
+// ── 构造模拟 DSH 宿主环境（含官方 connection.fetch.register 契约校验）────
 const toolsReg = new Map();
 const commandsReg = new Map();
-let routeEntry = null;
+const fetchRoutes = new Map();
 let promptContextEntry = null;
+
+const ENDPOINT_SEGMENT_PATTERN = /^[A-Za-z0-9_$.-]+$/;
+const VALID_FETCH_METHODS = new Set(['GET', 'HEAD', 'POST']);
+function assertDshFetchRoute(route) {
+  assert.ok(route && typeof route.path === 'string' && route.path.startsWith('/api/'), `route.path must start with /api/: ${route?.path}`);
+  const endpoint = route.path.slice('/api/'.length);
+  const segs = endpoint.split('/');
+  assert.ok(
+    segs.every((s) => s !== '' && s !== '.' && s !== '..' && ENDPOINT_SEGMENT_PATTERN.test(s)),
+    `invalid route segments: ${route.path}`,
+  );
+  assert.ok(Array.isArray(route.methods) && route.methods.length > 0, `route.methods required: ${route.path}`);
+  assert.equal(new Set(route.methods).size, route.methods.length, `duplicate methods: ${route.path}`);
+  assert.ok(route.methods.every((m) => VALID_FETCH_METHODS.has(m)), `unsupported method on ${route.path}: ${route.methods}`);
+  assert.ok(route.requestBody === 'buffered' || route.requestBody === 'streaming', `invalid requestBody on ${route.path}`);
+  assert.equal(typeof route.fetch, 'function', `route.fetch must be function on ${route.path}`);
+  assert.equal(fetchRoutes.has(route.path), false, `duplicate route path: ${route.path}`);
+}
 
 // 模拟 dsh-soul-md settings 命名空间
 const settingsStore = {
@@ -184,13 +202,22 @@ const mockCtx = {
       return () => commandsReg.delete(def.name);
     },
   },
-  webServer: {
-    register(entry) {
-      routeEntry = entry;
-      return () => {
-        routeEntry = null;
-      };
+  connection: {
+    fetch: {
+      register(route) {
+        assertDshFetchRoute(route);
+        fetchRoutes.set(route.path, route);
+        return async () => {
+          fetchRoutes.delete(route.path);
+        };
+      },
     },
+  },
+  inject(deps, callback) {
+    if (Array.isArray(deps) && deps.includes('connection')) {
+      callback(mockCtx);
+    }
+    return () => {};
   },
   systemPrompt: {
     getContextOrder: () => 200,
@@ -219,45 +246,116 @@ const callTool = async (toolName, args, sessionId = 'human-s1') => {
   return { val, text: entry.def.output.render(args, val).map((x) => x.text).join('\n') };
 };
 
-const httpInvoke = (method, reqPath, body = null) =>
-  new Promise((resolve, reject) => {
-    const req = new EventEmitter();
-    req.method = method;
-    req.url = reqPath;
-    let status = 200;
-    const chunks = [];
-    const res = {
-      writeHead(code) {
-        status = code;
-      },
-      write(c) {
-        chunks.push(Buffer.from(c));
-      },
-      end(c) {
-        if (c) chunks.push(Buffer.from(c));
-        const raw = Buffer.concat(chunks).toString('utf8');
-        try {
-          resolve({ status, body: raw ? JSON.parse(raw) : null });
-        } catch {
-          resolve({ status, body: raw });
-        }
-      },
-    };
-    Promise.resolve(routeEntry.handler(req, res)).catch(reject);
-    if (body !== null) {
-      req.emit('data', Buffer.from(JSON.stringify(body)));
-    }
-    req.emit('end');
-  });
+const httpInvoke = async (method, reqPath, body = null, signal = undefined) => {
+  const url = new URL(reqPath, 'http://dsh.internal');
+  const entry = fetchRoutes.get(url.pathname);
+  if (!entry || !entry.methods.includes(method)) {
+    return { status: 404, body: { ok: false, error: `未知接口 ${method} ${url.pathname}` } };
+  }
+  const init = {
+    method,
+    headers: body !== null ? { 'content-type': 'application/json' } : {},
+    ...(body !== null && method !== 'GET' && method !== 'HEAD' ? { body: JSON.stringify(body) } : {}),
+    ...(signal ? { signal } : {}),
+  };
+  const response = await entry.fetch(new Request(url.href, init));
+  const ctype = response.headers.get('content-type') || '';
+  if (ctype.includes('text/event-stream')) {
+    return { status: response.status, headers: response.headers, response };
+  }
+  const raw = await response.text();
+  try {
+    return { status: response.status, headers: response.headers, body: raw ? JSON.parse(raw) : null };
+  } catch {
+    return { status: response.status, headers: response.headers, body: raw };
+  }
+};
 
 console.log('=== dsh-xiangqi selftest ===');
 
-await check('插件元数据与依赖声明正确', async () => {
+await check('插件元数据与依赖声明正确（Desktop 不强依赖 webServer）', async () => {
   assert.equal(name, 'dsh-xiangqi');
-  assert.deepEqual(inject, ['tools', 'commands', 'webServer', 'systemPrompt']);
+  assert.deepEqual(inject, ['tools', 'commands', 'systemPrompt']);
+  assert.equal(inject.includes('webServer'), false, '不得强依赖 webServer 以兼容 Desktop Electron');
   assert.equal(toolsReg.size, 7);
   assert.ok(commandsReg.has('xiangqi'));
-  assert.ok(routeEntry && routeEntry.path === '/api/dsh-xiangqi');
+  assert.equal(fetchRoutes.size, 17, '应注册 17 条精确 Fetch 路由');
+  assert.ok(fetchRoutes.has('/api/dsh-xiangqi/events'));
+  assert.ok(fetchRoutes.has('/api/dsh-xiangqi/state'));
+  assert.ok(fetchRoutes.has('/api/dsh-xiangqi/match/move'));
+  assert.ok(fetchRoutes.has('/api/dsh-xiangqi/ai-match/control'));
+});
+
+await check('DSH 添加插件安装器与多语言详情元数据校验', async () => {
+  const pkgRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+  const pkg = JSON.parse(fs.readFileSync(path.join(pkgRoot, 'package.json'), 'utf8'));
+  assert.equal(pkg.private, false);
+  assert.equal(pkg.publishConfig?.access, 'public');
+  assert.equal(pkg.dsh?.manifestVersion, 1);
+  assert.ok(pkg.dsh?.bundle?.patch && fs.existsSync(path.join(pkgRoot, pkg.dsh.bundle.patch)));
+  assert.ok(pkg.icon && fs.existsSync(path.join(pkgRoot, pkg.icon)));
+  assert.ok(fs.statSync(path.join(pkgRoot, pkg.icon)).size <= 256 * 1024);
+
+  const filesSet = new Set(pkg.files || []);
+  for (const locName of ['en.json', 'zh.json']) {
+    const loc = JSON.parse(fs.readFileSync(path.join(pkgRoot, 'locale', locName), 'utf8'));
+    assert.ok(loc.meta?.title && loc.meta?.description, `locale/${locName} 缺少 title/description`);
+    assert.ok(typeof loc.meta?.detail === 'string' && /\.md$/i.test(loc.meta.detail), `locale/${locName} meta.detail 必须是 Markdown`);
+    assert.ok(fs.existsSync(path.join(pkgRoot, loc.meta.detail)), `${loc.meta.detail} 不存在`);
+    assert.ok(filesSet.has(loc.meta.detail), `${loc.meta.detail} 必须包含在 package.json files 中`);
+  }
+
+  for (const banned of ['prepare', 'postinstall', 'preinstall', 'install']) {
+    assert.equal(Boolean(pkg.scripts?.[banned]), false, `不应声明需要审批的生命周期脚本: ${banned}`);
+  }
+
+  const clientSrc = fs.readFileSync(path.join(pkgRoot, 'client', 'client.js'), 'utf8');
+  assert.ok(clientSrc.includes("const API = 'api/dsh-xiangqi';"), 'client.js 应使用文档相对 API 路径');
+  assert.ok(clientSrc.includes('__DSH_TRANSPORT__'), 'client.js 应兼容 Desktop __DSH_TRANSPORT__.fetch');
+
+  // 如果本机装有 semver（DSH 环境），额外校验 engines.dsh 兼容范围
+  const req = createRequire(import.meta.url);
+  let semver = null;
+  try {
+    semver = req('C:/Users/24706/AppData/Roaming/npm/node_modules/@deepseek-ai/dsh/node_modules/semver');
+  } catch {
+    /* CI 无全局 DSH，跳过 */
+  }
+  if (semver) {
+    for (const v of ['0.2.0-rc.2', '0.2.1-rc.5', '0.2.2-rc.5', '0.2.2', '0.3.0']) {
+      assert.equal(semver.satisfies(v, pkg.engines.dsh, { includePrerelease: true }), true, `engines.dsh 应兼容 ${v}`);
+    }
+    assert.equal(semver.satisfies('0.2.2-rc.5', pkg.engines.dsh), true, 'strict semver 也应兼容 0.2.2-rc.5');
+    assert.equal(semver.satisfies('0.2.2', pkg.engines.dsh), true, 'strict semver 也应兼容 0.2.2');
+  }
+});
+
+await check('SSE /events 流式推送：ready 帧、match-updated 帧与 Abort 干净清理', async () => {
+  const abortCtrl = new AbortController();
+  const sseRes = await httpInvoke('GET', '/api/dsh-xiangqi/events', null, abortCtrl.signal);
+  assert.equal(sseRes.status, 200);
+  assert.match(sseRes.headers.get('content-type') || '', /text\/event-stream/);
+  const reader = sseRes.response.body.getReader();
+  const decoder = new TextDecoder();
+
+  const first = await reader.read();
+  assert.equal(first.done, false);
+  const firstText = decoder.decode(first.value);
+  assert.ok(firstText.includes('event: ready'), `应收到 ready 帧，实际: ${firstText}`);
+
+  await httpInvoke('POST', '/api/dsh-xiangqi/human/new', {
+    sessionId: 'sse-test-s1',
+    agentColor: 'black',
+    notifyAgent: false,
+  });
+  const second = await reader.read();
+  assert.equal(second.done, false);
+  const secondText = decoder.decode(second.value);
+  assert.ok(secondText.includes('event: match-updated'), `应收到 match-updated 帧，实际: ${secondText}`);
+
+  abortCtrl.abort();
+  const afterAbort = await reader.read();
+  assert.equal(afterAbort.done, true, 'abort 后 SSE 流应立即关闭');
 });
 
 await check('独立自包含检查：rules.js 与 persona-bridge.js 不含 ../../js/ 跨仓依赖', async () => {
@@ -368,7 +466,7 @@ await check('HTTP 点选走子：写入状态并正确拒绝非法走法', async
     notifyAgent: true,
   });
   const mid = created.body.match.id;
-  const mv = await httpInvoke('POST', `/api/dsh-xiangqi/matches/${mid}/move`, { move: 'h7e7' });
+  const mv = await httpInvoke('POST', '/api/dsh-xiangqi/match/move', { matchId: mid, move: 'h7e7' });
   assert.equal(mv.status, 200);
   assert.equal(mv.body.match.plyCount, 1);
   assert.equal(mv.body.agentNotified, true);
@@ -417,7 +515,7 @@ await check('机机对战编排器：交替落子、非本方回合拒走、连�
   let finalMatch = null;
   for (let i = 0; i < 30; i++) {
     await new Promise((r) => setTimeout(r, 150));
-    const detail = await httpInvoke('GET', `/api/dsh-xiangqi/matches/${matchId}`);
+    const detail = await httpInvoke('GET', `/api/dsh-xiangqi/match?matchId=${encodeURIComponent(matchId)}`);
     if (detail.body.match.over) {
       finalMatch = detail.body.match;
       break;
@@ -440,7 +538,7 @@ await check('机机对战：禁止非当前回合方强行调用 xiangqi_move', 
   const blackSid = started.body.match.seats.black.sessionId;
   const matchId = started.body.match.id;
   await assert.rejects(() => callTool('xiangqi_move', { move: '炮8平5' }, blackSid), /不是你的回合/);
-  await httpInvoke('POST', `/api/dsh-xiangqi/ai-match/${matchId}/stop`, {});
+  await httpInvoke('POST', '/api/dsh-xiangqi/ai-match/control', { matchId, action: 'stop' });
 });
 
 await check('模型目录、工作区归属与 sessionController.list(items) 正确对接', async () => {
@@ -538,7 +636,7 @@ await check('机机对战游标增量拉取：两步各自独立发言不累积�
   let matchNow = null;
   for (let i = 0; i < 30; i++) {
     await new Promise((r) => setTimeout(r, 120));
-    const d = await httpInvoke('GET', `/api/dsh-xiangqi/matches/${matchId}`);
+    const d = await httpInvoke('GET', `/api/dsh-xiangqi/match?matchId=${encodeURIComponent(matchId)}`);
     if (d.body.match.chatter.length >= 3) {
       matchNow = d.body.match;
       break;
@@ -551,11 +649,11 @@ await check('机机对战游标增量拉取：两步各自独立发言不累积�
   assert.equal(matchNow.chatter[2].ply, 3);
   assert.equal(waitAfterSeqLog[2].afterSeq, 10, '第 3 手（红方第 2 轮）wait 的 afterSeq 必须推进到 10');
 
-  // 验证 DELETE 删除对局
-  const del = await httpInvoke('DELETE', `/api/dsh-xiangqi/matches/${matchId}`);
+  // 验证 POST /match/delete 删除对局
+  const del = await httpInvoke('POST', '/api/dsh-xiangqi/match/delete', { matchId });
   assert.equal(del.status, 200);
   assert.equal(del.body.ok, true);
-  const afterDel = await httpInvoke('GET', `/api/dsh-xiangqi/matches/${matchId}`);
+  const afterDel = await httpInvoke('GET', `/api/dsh-xiangqi/match?matchId=${encodeURIComponent(matchId)}`);
   assert.equal(afterDel.status, 404);
 });
 

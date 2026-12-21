@@ -1,6 +1,7 @@
 {
   "meta": {
     "title": "AI Chinese Chess (Xiangqi)",
-    "description": "Play Chinese Chess (Xiangqi) human-vs-AI and AI-vs-AI matches directly inside DSH using pure rule adjudication, native model reasoning, dsh-soul-md persona cards, and interactive SVG board panels."
+    "description": "Play Chinese Chess (Xiangqi) human-vs-AI and AI-vs-AI matches directly inside DSH using pure rule adjudication, native model reasoning, dsh-soul-md persona cards, and interactive SVG board panels.",
+    "detail": "README.en.md"
   }
 }
