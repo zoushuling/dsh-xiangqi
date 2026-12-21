@@ -1,0 +1,89 @@
+{
+  "name": "dsh-xiangqi",
+  "version": "0.6.0",
+  "private": false,
+  "type": "module",
+  "description": "DeepSeek Harness（DSH）中国象棋原生插件：纯规则引擎裁决、零本地搜索引擎评分、双会话机机对战、交互式 SVG 棋盘与 dsh-soul-md 人设卡集成。",
+  "icon": "icon.svg",
+  "main": "index.js",
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client/client.js",
+    "./package.json": "./package.json",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
+  "files": [
+    "index.js",
+    "cordis.patch.yml",
+    "icon.svg",
+    "locale",
+    "lib",
+    "client",
+    "README.md",
+    "CHANGELOG.md",
+    "LICENSE"
+  ],
+  "homepage": "https://github.com/zoushuling/dsh-xiangqi",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/zoushuling/dsh-xiangqi.git"
+  },
+  "bugs": {
+    "url": "https://github.com/zoushuling/dsh-xiangqi/issues"
+  },
+  "keywords": [
+    "dsh",
+    "dsh-plugin",
+    "deepseek-harness",
+    "xiangqi",
+    "chinese-chess",
+    "chess",
+    "ai",
+    "game"
+  ],
+  "license": "MIT",
+  "engines": {
+    "node": ">=20.18",
+    "dsh": ">=0.2.0-rc.2"
+  },
+  "dsh": {
+    "engines": {
+      "dsh": ">=0.2.0-rc.2"
+    },
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-renderer",
+        "@deepseek-ai/dsh-client-ui-layout",
+        "@deepseek-ai/dsh-client-ui-sidebar",
+        "@deepseek-ai/dsh-client-ui-sidebar-right",
+        "@deepseek-ai/dsh-client-ui-workspace"
+      ]
+    },
+    "compatibility": {
+      "dsh": ">=0.2.0-rc.2",
+      "node": ">=20.18",
+      "profiles": [
+        "web",
+        "desktop"
+      ]
+    }
+  },
+  "peerDependencies": {
+    "@deepseek-ai/dsh": ">=0.2.0-rc.2",
+    "dsh-soul-md": ">=0.16.0",
+    "react": "^18.2.0"
+  },
+  "peerDependenciesMeta": {
+    "dsh-soul-md": {
+      "optional": true
+    }
+  },
+  "scripts": {
+    "test": "node --check client/client.js && node tests/selftest.mjs"
+  }
+}

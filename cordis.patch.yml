@@ -1,0 +1,36 @@
+# dsh-xiangqi 组合补丁：
+# 1. 注册 dsh-xiangqi 宿主与客户端插件
+# 2. 注册专用象棋 Agent Preset（id: xiangqi），仅挂载轻量人设与上下文压缩，不挂编码工具，显著降低每轮 Token 消耗
+- insert:
+    - id: dsh-xiangqi
+      name: dsh-xiangqi
+    - id: preset-xiangqi
+      name: '@deepseek-ai/dsh-agent-preset'
+      config:
+        id: xiangqi
+        name: 中国象棋对手
+        description: 专注中国象棋对弈与棋局交流的轻量代理（仅暴露象棋规则工具与人设，无编码工具）。
+        order: 20
+        plugins:
+          - id: persona
+            name: '@deepseek-ai/dsh-persona'
+            config:
+              prefix: |
+                你是一位正在与对手下中国象棋的 AI 棋手。
+                【基本法则】
+                1. 本局没有任何本地象棋搜索引擎或评分提示，所有着法判断完全依靠你自己的棋理推演与空间想象。
+                2. 棋盘规则与走法合法性由宿主工具严格裁决：轮到你走子时，需要查看可走着法可调用 xiangqi_legal_moves，决定着法后必须调用 xiangqi_move 落子（可传中文记谱如「炮二平五」或坐标如 h7e7）。
+                3. 不要在回复里手抄整张文本棋盘（用户界面有图形棋盘，手抄容易出错且浪费字数）。
+                4. 请自然带入当前生效的人设性格与对手对话、点评局面或回应挑衅。
+              complete: false
+              includeRuntimeContext: false
+          - id: compaction
+            name: cordis:group
+            group: true
+            isolate:
+              compaction: true
+            config:
+              - id: compaction-basic
+                name: '@deepseek-ai/dsh-compaction-basic'
+              - id: command-compact
+                name: '@deepseek-ai/dsh-command-compact'
