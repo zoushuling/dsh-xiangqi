@@ -599,6 +599,166 @@ window.__ModuleLoader__.load({
       );
     }
 
+    // ── 模型与思考强度选择工具及组件（数据来自宿主 modelCatalog）──────────
+    function parseModelKey(key) {
+      if (!key || typeof key !== 'string') return null;
+      const idx = key.indexOf('::');
+      if (idx <= 0) return null;
+      const provider = key.slice(0, idx);
+      const model = key.slice(idx + 2);
+      return provider && model ? { provider, model } : null;
+    }
+
+    function buildModelSelectionPayload(modelKey, effort, defaultModel) {
+      const cleanEffort = typeof effort === 'string' ? effort.trim() : '';
+      const parsed = parseModelKey(modelKey);
+      if (parsed) {
+        return {
+          provider: parsed.provider,
+          model: parsed.model,
+          ...(cleanEffort ? { reasoningEffort: cleanEffort } : {}),
+        };
+      }
+      if (cleanEffort && defaultModel?.provider && defaultModel?.model) {
+        return {
+          provider: String(defaultModel.provider),
+          model: String(defaultModel.model),
+          reasoningEffort: cleanEffort,
+        };
+      }
+      return null;
+    }
+
+    function formatModelWithEffort(modelLabel, reasoningEffort, models) {
+      if (!modelLabel) return '';
+      if (!reasoningEffort) return modelLabel;
+      let effortName = reasoningEffort;
+      if (Array.isArray(models)) {
+        const matchedModel = models.find((m) => m.model === modelLabel);
+        const matchedEffort = matchedModel?.efforts?.find((ef) => ef.id === reasoningEffort);
+        if (matchedEffort?.name) effortName = matchedEffort.name;
+      }
+      return `${modelLabel} · ${effortName}`;
+    }
+
+    function ModelEffortPicker({
+      models,
+      defaultModel,
+      modelKey,
+      effort,
+      onModelChange,
+      onEffortChange,
+      defaultOptionLabel = '系统默认模型',
+      modelLabelText = 'AI 模型',
+      effortLabelText = '思考强度',
+      compact = false,
+    }) {
+      const safeModels = Array.isArray(models) ? models : [];
+      const defaultOpt = defaultModel?.provider && defaultModel?.model
+        ? safeModels.find((m) => m.provider === defaultModel.provider && m.model === defaultModel.model) || null
+        : null;
+      const effectiveOption = modelKey
+        ? safeModels.find((m) => m.key === modelKey) || null
+        : defaultOpt;
+
+      const grouped = [];
+      const groupMap = new Map();
+      for (const m of safeModels) {
+        let grp = groupMap.get(m.provider);
+        if (!grp) {
+          grp = { id: m.provider, name: m.providerName || m.provider, items: [] };
+          groupMap.set(m.provider, grp);
+          grouped.push(grp);
+        }
+        grp.items.push(m);
+      }
+
+      const efforts = Array.isArray(effectiveOption?.efforts) ? effectiveOption.efforts : [];
+      const defaultEffortId = !modelKey && defaultModel?.reasoningEffort
+        ? String(defaultModel.reasoningEffort)
+        : effectiveOption?.defaultEffort || '';
+      const findEffortName = (id) => {
+        if (!id) return '';
+        const found = efforts.find((ef) => ef.id === id);
+        return found?.name || id;
+      };
+      const defaultEffortLabel = defaultEffortId
+        ? `默认（${findEffortName(defaultEffortId)}）`
+        : '默认（跟随供应商）';
+      const activeEffortObj = effort
+        ? efforts.find((ef) => ef.id === effort) || null
+        : defaultEffortId
+          ? efforts.find((ef) => ef.id === defaultEffortId) || null
+          : null;
+
+      const gap = compact ? 6 : 8;
+      const labelStyle = { marginBottom: compact ? 2 : 4 };
+
+      return h(
+        'div',
+        { style: { display: 'flex', flexDirection: 'column', gap } },
+        h(
+          'div',
+          null,
+          modelLabelText ? h('div', { className: 'xq-dim', style: labelStyle }, modelLabelText) : null,
+          h(
+            'select',
+            {
+              className: 'xq-select',
+              value: modelKey || '',
+              onChange: (e) => {
+                onModelChange && onModelChange(e.target.value);
+                onEffortChange && onEffortChange('');
+              },
+            },
+            h('option', { value: '' }, defaultOpt ? `${defaultOptionLabel}（${defaultOpt.name}）` : defaultOptionLabel),
+            ...grouped.map((grp) =>
+              h(
+                'optgroup',
+                { key: grp.id, label: grp.name },
+                ...grp.items.map((m) =>
+                  h('option', { key: m.key, value: m.key }, m.name || m.model),
+                ),
+              ),
+            ),
+          ),
+        ),
+        efforts.length > 0
+          ? h(
+              'div',
+              null,
+              effortLabelText ? h('div', { className: 'xq-dim', style: labelStyle }, effortLabelText) : null,
+              h(
+                'select',
+                {
+                  className: 'xq-select',
+                  value: effort || '',
+                  onChange: (e) => onEffortChange && onEffortChange(e.target.value),
+                },
+                h('option', { value: '' }, defaultEffortLabel),
+                ...efforts.map((ef) =>
+                  h('option', { key: ef.id, value: ef.id }, ef.name || ef.id),
+                ),
+              ),
+              activeEffortObj?.description
+                ? h('div', { className: 'xq-dim', style: { marginTop: 3, fontSize: 11 } }, activeEffortObj.description)
+                : null,
+            )
+          : effectiveOption
+            ? h(
+                'div',
+                null,
+                effortLabelText ? h('div', { className: 'xq-dim', style: labelStyle }, effortLabelText) : null,
+                h(
+                  'select',
+                  { className: 'xq-select', value: '', disabled: true },
+                  h('option', { value: '' }, '当前模型无可选思考强度'),
+                ),
+              )
+            : null,
+      );
+    }
+
     // ── 右侧栏会话标签页组件 ─────────────────────────────────────────────
     function RightSidebarBody(props) {
       useStyleOnce();
@@ -614,6 +774,8 @@ window.__ModuleLoader__.load({
       const [agentColor, setAgentColor] = React.useState('black');
       const [personaId, setPersonaId] = React.useState('');
       const [modelKey, setModelKey] = React.useState('');
+      const [modelEffort, setModelEffort] = React.useState('');
+      const [defaultModel, setDefaultModel] = React.useState(null);
       const [models, setModels] = React.useState([]);
       const [showHistory, setShowHistory] = React.useState(false);
       const isVisible = tabInfo?.tab?.visible !== false;
@@ -623,7 +785,10 @@ window.__ModuleLoader__.load({
         let cancelled = false;
         apiGet('/models')
           .then((mod) => {
-            if (!cancelled) setModels(mod.options || []);
+            if (!cancelled) {
+              setModels(mod.options || []);
+              setDefaultModel(mod.default || null);
+            }
           })
           .catch(() => {});
         return () => {
@@ -691,7 +856,7 @@ window.__ModuleLoader__.load({
             createNewSession: false,
             agentColor,
             personaId,
-            modelSelection: modelKey || null,
+            modelSelection: buildModelSelectionPayload(modelKey, modelEffort, defaultModel),
             notifyAgent: true,
           });
           setFlipped(agentColor === 'red');
@@ -806,13 +971,17 @@ window.__ModuleLoader__.load({
                 ),
               ),
               h('div', { style: { marginBottom: 10 } },
-                h('div', { className: 'xq-dim', style: { marginBottom: 4 } }, 'AI 模型'),
-                h(
-                  'select',
-                  { className: 'xq-select', value: modelKey, onChange: (e) => setModelKey(e.target.value) },
-                  h('option', { value: '' }, '跟随当前会话默认模型'),
-                  ...models.map((m) => h('option', { key: m.key, value: m.key }, m.label)),
-                ),
+                h(ModelEffortPicker, {
+                  models,
+                  defaultModel,
+                  modelKey,
+                  effort: modelEffort,
+                  onModelChange: setModelKey,
+                  onEffortChange: setModelEffort,
+                  defaultOptionLabel: '跟随当前会话默认模型',
+                  modelLabelText: 'AI 模型',
+                  effortLabelText: '思考强度',
+                }),
               ),
               h(
                 'button',
@@ -837,6 +1006,13 @@ window.__ModuleLoader__.load({
                   match.boardState?.check && !match.over ? h('span', { className: 'xq-badge warn' }, '将军！') : null,
                   h('span', { className: 'xq-dim' }, `第 ${match.plyCount} 手`),
                 ),
+                (() => {
+                  const seatObj = binding?.agentSeat ? match.seats?.[binding.agentSeat] : null;
+                  const label = formatModelWithEffort(seatObj?.modelLabel, seatObj?.reasoningEffort, models);
+                  return label
+                    ? h('div', { className: 'xq-dim', style: { marginTop: 4 } }, `AI：${label}`)
+                    : null;
+                })(),
                 h(
                   'div',
                   { className: 'xq-dim', style: { marginTop: 6 } },
@@ -913,6 +1089,7 @@ window.__ModuleLoader__.load({
       const [provider, setProvider] = React.useState(null);
       const [sessions, setSessions] = React.useState([]);
       const [workspaces, setWorkspaces] = React.useState([]);
+      const [defaultModel, setDefaultModel] = React.useState(null);
       const [models, setModels] = React.useState([]);
       const [busy, setBusy] = React.useState(false);
       const [notice, setNotice] = React.useState('');
@@ -930,6 +1107,7 @@ window.__ModuleLoader__.load({
       const [humanPersona, setHumanPersona] = React.useState('');
       const [humanWorkspace, setHumanWorkspace] = React.useState('');
       const [humanModel, setHumanModel] = React.useState('');
+      const [humanEffort, setHumanEffort] = React.useState('');
 
       // 机机对战配置状态
       const [aiWorkspace, setAiWorkspace] = React.useState('');
@@ -937,10 +1115,12 @@ window.__ModuleLoader__.load({
       const [redSessionId, setRedSessionId] = React.useState('');
       const [redPersona, setRedPersona] = React.useState('');
       const [redModel, setRedModel] = React.useState('');
+      const [redEffort, setRedEffort] = React.useState('');
       const [blackMode, setBlackMode] = React.useState('new');
       const [blackSessionId, setBlackSessionId] = React.useState('');
       const [blackPersona, setBlackPersona] = React.useState('');
       const [blackModel, setBlackModel] = React.useState('');
+      const [blackEffort, setBlackEffort] = React.useState('');
       const [turnTimeoutSec, setTurnTimeoutSec] = React.useState(90);
       const [maxMisses, setMaxMisses] = React.useState(2);
       const [maxPlies, setMaxPlies] = React.useState(160);
@@ -949,7 +1129,10 @@ window.__ModuleLoader__.load({
         let cancelled = false;
         apiGet('/models')
           .then((mod) => {
-            if (!cancelled) setModels(mod.options || []);
+            if (!cancelled) {
+              setModels(mod.options || []);
+              setDefaultModel(mod.default || null);
+            }
           })
           .catch(() => {});
         return () => {
@@ -1053,7 +1236,7 @@ window.__ModuleLoader__.load({
             agentColor: humanColor,
             personaId: overridePersonaId || humanPersona,
             workspaceId: humanWorkspace,
-            modelSelection: humanModel || null,
+            modelSelection: buildModelSelectionPayload(humanModel, humanEffort, defaultModel),
             notifyAgent: true,
           });
           setSelectedMatchId(r.match.id);
@@ -1076,11 +1259,11 @@ window.__ModuleLoader__.load({
           const r = await apiPost('/ai-match/start', {
             workspaceId: aiWorkspace,
             red: redMode === 'existing'
-              ? { sessionId: redSessionId, personaId: redPersona, modelSelection: redModel || null }
-              : { createNew: true, personaId: redPersona, modelSelection: redModel || null },
+              ? { sessionId: redSessionId, personaId: redPersona, modelSelection: buildModelSelectionPayload(redModel, redEffort, defaultModel) }
+              : { createNew: true, personaId: redPersona, modelSelection: buildModelSelectionPayload(redModel, redEffort, defaultModel) },
             black: blackMode === 'existing'
-              ? { sessionId: blackSessionId, personaId: blackPersona, modelSelection: blackModel || null }
-              : { createNew: true, personaId: blackPersona, modelSelection: blackModel || null },
+              ? { sessionId: blackSessionId, personaId: blackPersona, modelSelection: buildModelSelectionPayload(blackModel, blackEffort, defaultModel) }
+              : { createNew: true, personaId: blackPersona, modelSelection: buildModelSelectionPayload(blackModel, blackEffort, defaultModel) },
             turnTimeoutMs: Number(turnTimeoutSec) * 1000,
             maxMisses: Number(maxMisses),
             maxPlies: Number(maxPlies),
@@ -1226,11 +1409,18 @@ window.__ModuleLoader__.load({
                     ),
                   ),
                   h('div', { style: { marginBottom: 8 } },
-                    h('div', { className: 'xq-dim', style: { marginBottom: 2 } }, 'AI 模型'),
-                    h('select', { className: 'xq-select', value: humanModel, onChange: (e) => setHumanModel(e.target.value) },
-                      h('option', { value: '' }, '系统默认模型'),
-                      ...models.map((m) => h('option', { key: m.key, value: m.key }, m.label)),
-                    ),
+                    h(ModelEffortPicker, {
+                      models,
+                      defaultModel,
+                      modelKey: humanModel,
+                      effort: humanEffort,
+                      onModelChange: setHumanModel,
+                      onEffortChange: setHumanEffort,
+                      defaultOptionLabel: '系统默认模型',
+                      modelLabelText: 'AI 模型',
+                      effortLabelText: '思考强度',
+                      compact: true,
+                    }),
                   ),
                   h('button', { className: 'xq-btn is-primary', style: { width: '100%' }, disabled: busy, onClick: () => startHumanDedicated() }, '新建专用象棋会话并开局'),
                 ),
@@ -1323,10 +1513,10 @@ window.__ModuleLoader__.load({
                       }),
                       h('div', { className: 'xq-row', style: { marginTop: 10 } },
                         activeMatch.seats?.red?.sessionId
-                          ? h('button', { className: 'xq-btn', onClick: () => jumpToSession(activeMatch.seats.red.sessionId) }, `打开红方会话 (${activeMatch.seats.red.personaName || '红'}${activeMatch.seats.red.modelLabel ? ' · ' + activeMatch.seats.red.modelLabel : ''})`)
+                          ? h('button', { className: 'xq-btn', onClick: () => jumpToSession(activeMatch.seats.red.sessionId) }, `打开红方会话 (${activeMatch.seats.red.personaName || '红'}${activeMatch.seats.red.modelLabel ? ' · ' + formatModelWithEffort(activeMatch.seats.red.modelLabel, activeMatch.seats.red.reasoningEffort, models) : ''})`)
                           : null,
                         activeMatch.seats?.black?.sessionId
-                          ? h('button', { className: 'xq-btn', onClick: () => jumpToSession(activeMatch.seats.black.sessionId) }, `打开黑方会话 (${activeMatch.seats.black.personaName || '黑'}${activeMatch.seats.black.modelLabel ? ' · ' + activeMatch.seats.black.modelLabel : ''})`)
+                          ? h('button', { className: 'xq-btn', onClick: () => jumpToSession(activeMatch.seats.black.sessionId) }, `打开黑方会话 (${activeMatch.seats.black.personaName || '黑'}${activeMatch.seats.black.modelLabel ? ' · ' + formatModelWithEffort(activeMatch.seats.black.modelLabel, activeMatch.seats.black.reasoningEffort, models) : ''})`)
                           : null,
                       ),
                     )
@@ -1351,7 +1541,7 @@ window.__ModuleLoader__.load({
                             { key: c.id || `${c.at}-${idx}`, className: `xq-chat-msg ${c.color === 'r' ? 'is-red' : 'is-black'}` },
                             h('div', { className: 'xq-between', style: { marginBottom: 5 } },
                               h('span', { className: `xq-badge ${c.color === 'r' ? 'red' : 'black'}` },
-                                `${c.side} · ${c.personaName || ''}${c.modelLabel ? ' · ' + c.modelLabel : ''}`),
+                                `${c.side} · ${c.personaName || ''}${c.modelLabel ? ' · ' + formatModelWithEffort(c.modelLabel, c.reasoningEffort, models) : ''}`),
                               h('span', { className: 'xq-dim' }, `${c.ply ? `第${c.ply}手 · ` : ''}${c.notation || ''}`),
                             ),
                             h('div', { style: { whiteSpace: 'pre-wrap' } }, c.text),
@@ -1415,10 +1605,18 @@ window.__ModuleLoader__.load({
                   h('select', { className: 'xq-select', style: { marginBottom: 8 }, value: redPersona, onChange: (e) => setRedPersona(e.target.value) },
                     ...personas.map((p) => h('option', { key: p.id, value: p.id }, p.cardName)),
                   ),
-                  h('select', { className: 'xq-select', value: redModel, onChange: (e) => setRedModel(e.target.value) },
-                    h('option', { value: '' }, '系统默认模型'),
-                    ...models.map((m) => h('option', { key: m.key, value: m.key }, m.label)),
-                  ),
+                  h(ModelEffortPicker, {
+                    models,
+                    defaultModel,
+                    modelKey: redModel,
+                    effort: redEffort,
+                    onModelChange: setRedModel,
+                    onEffortChange: setRedEffort,
+                    defaultOptionLabel: '系统默认模型',
+                    modelLabelText: '模型',
+                    effortLabelText: '思考强度',
+                    compact: true,
+                  }),
                 ),
                 // 黑方设置
                 h(
@@ -1438,10 +1636,18 @@ window.__ModuleLoader__.load({
                   h('select', { className: 'xq-select', style: { marginBottom: 8 }, value: blackPersona, onChange: (e) => setBlackPersona(e.target.value) },
                     ...personas.map((p) => h('option', { key: p.id, value: p.id }, p.cardName)),
                   ),
-                  h('select', { className: 'xq-select', value: blackModel, onChange: (e) => setBlackModel(e.target.value) },
-                    h('option', { value: '' }, '系统默认模型'),
-                    ...models.map((m) => h('option', { key: m.key, value: m.key }, m.label)),
-                  ),
+                  h(ModelEffortPicker, {
+                    models,
+                    defaultModel,
+                    modelKey: blackModel,
+                    effort: blackEffort,
+                    onModelChange: setBlackModel,
+                    onEffortChange: setBlackEffort,
+                    defaultOptionLabel: '系统默认模型',
+                    modelLabelText: '模型',
+                    effortLabelText: '思考强度',
+                    compact: true,
+                  }),
                 ),
               ),
               h(

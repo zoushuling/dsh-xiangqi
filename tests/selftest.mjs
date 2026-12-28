@@ -110,14 +110,25 @@ let nextTurnBehavior = null;
 const mockSessionController = {
   async modelCatalog() {
     return {
-      default: { provider: 'opencode-go', model: 'DeepSeek-V4.1-Flash' },
+      default: { provider: 'opencode-go', model: 'DeepSeek-V4.1-Flash', reasoningEffort: 'medium' },
       routableProviders: ['opencode-go'],
       groups: [
         {
           id: 'opencode-go',
           name: 'OpenCode Go',
           models: [
-            { id: 'DeepSeek-V4.1-Flash', name: 'DeepSeek V4.1 Flash' },
+            {
+              id: 'DeepSeek-V4.1-Flash',
+              name: 'DeepSeek V4.1 Flash',
+              reasoning: {
+                defaultEffort: 'medium',
+                efforts: [
+                  { id: 'low', name: '低', description: '快速响应' },
+                  { id: 'medium', name: '中' },
+                  { id: 'high', name: '高', description: '深度推理' },
+                ],
+              },
+            },
             { id: 'DeepSeek-V3.2', name: 'DeepSeek V3.2' },
           ],
         },
@@ -125,9 +136,15 @@ const mockSessionController = {
       failures: [],
     };
   },
-  async selectModel({ sessionId, provider, model }) {
-    selectedModelsLog.push({ sessionId, provider, model });
-    return { selected: { provider, model } };
+  async selectModel({ sessionId, provider, model, reasoningEffort }) {
+    selectedModelsLog.push({ sessionId, provider, model, reasoningEffort });
+    return {
+      selected: {
+        provider,
+        model,
+        ...(reasoningEffort ? { reasoningEffort } : {}),
+      },
+    };
   },
   async create(opts = {}) {
     sessionCounter += 1;
@@ -864,6 +881,120 @@ await check('关键Loop回归5：绝杀发言保留、暂停不记miss、超时�
   orch.stopMatch('pause-timeout-1', '测试中止');
   assert.ok(cancelledLog.includes('pt-r') && cancelledLog.includes('pt-b'), 'stopMatch 应主动 cancel 双方会话');
   orch.dispose();
+});
+
+await check('思考强度目录透传、selectModel 传递及发言流/前端组件接线', async () => {
+  const modelsResp = await httpInvoke('GET', '/api/dsh-xiangqi/models');
+  assert.equal(modelsResp.status, 200);
+  assert.equal(modelsResp.body.defaultKey, 'opencode-go::DeepSeek-V4.1-Flash');
+
+  const flash = modelsResp.body.options[0];
+  assert.equal(flash.defaultEffort, 'medium');
+  assert.equal(flash.efforts.length, 3);
+  assert.deepEqual(flash.efforts[0], { id: 'low', name: '低', description: '快速响应' });
+  assert.deepEqual(flash.efforts[1], { id: 'medium', name: '中' });
+  assert.deepEqual(flash.efforts[2], { id: 'high', name: '高', description: '深度推理' });
+
+  const v32 = modelsResp.body.options[1];
+  assert.deepEqual(v32.efforts, []);
+  assert.equal(v32.reasoning, null);
+
+  // 1) provider + model + reasoningEffort
+  selectedModelsLog.length = 0;
+  const h1 = await httpInvoke('POST', '/api/dsh-xiangqi/human/new', {
+    createNewSession: true,
+    agentColor: 'black',
+    personaId: 'old_gentle',
+    modelSelection: { provider: 'opencode-go', model: 'DeepSeek-V4.1-Flash', reasoningEffort: 'high' },
+    notifyAgent: false,
+  });
+  assert.equal(h1.status, 200);
+  assert.equal(selectedModelsLog[0].reasoningEffort, 'high');
+  assert.equal(h1.body.match.seats.black.modelLabel, 'DeepSeek-V4.1-Flash');
+  assert.equal(h1.body.match.seats.black.reasoningEffort, 'high');
+
+  // 2) key + reasoningEffort
+  selectedModelsLog.length = 0;
+  const h2 = await httpInvoke('POST', '/api/dsh-xiangqi/human/new', {
+    createNewSession: true,
+    agentColor: 'black',
+    personaId: 'old_gentle',
+    modelSelection: { key: 'opencode-go::DeepSeek-V4.1-Flash', reasoningEffort: 'low' },
+    notifyAgent: false,
+  });
+  assert.equal(h2.status, 200);
+  assert.equal(selectedModelsLog[0].provider, 'opencode-go');
+  assert.equal(selectedModelsLog[0].model, 'DeepSeek-V4.1-Flash');
+  assert.equal(selectedModelsLog[0].reasoningEffort, 'low');
+
+  // 3) empty reasoningEffort omitted
+  selectedModelsLog.length = 0;
+  const h3 = await httpInvoke('POST', '/api/dsh-xiangqi/human/new', {
+    createNewSession: true,
+    agentColor: 'black',
+    personaId: 'old_gentle',
+    modelSelection: { provider: 'opencode-go', model: 'DeepSeek-V3.2', reasoningEffort: '' },
+    notifyAgent: false,
+  });
+  assert.equal(h3.status, 200);
+  assert.equal(selectedModelsLog[0].model, 'DeepSeek-V3.2');
+  assert.equal(selectedModelsLog[0].reasoningEffort, undefined);
+
+  // 4) AI-vs-AI distinct reasoningEffort persisted on seats and chatter
+  selectedModelsLog.length = 0;
+  let aiStep = 0;
+  nextTurnBehavior = async (sid) => {
+    aiStep += 1;
+    const s = mockSessions.get(sid);
+    if (aiStep === 1) {
+      await callTool('xiangqi_move', { move: '炮二平五' }, sid);
+      s.cursor = 30;
+      return {
+        reason: 'idle',
+        state: { cursor: 30 },
+        output: {
+          records: [
+            { seq: 29, type: 'event', event: { type: 'assistant/message', data: { message: { content: [{ type: 'text', text: '高强度思考开局！' }] } } } },
+          ],
+        },
+      };
+    }
+    return new Promise((r) => setTimeout(() => r({ reason: 'idle', state: { cursor: s?.cursor || 0 }, output: { records: [] } }), 4000));
+  };
+
+  const started = await httpInvoke('POST', '/api/dsh-xiangqi/ai-match/start', {
+    red: { createNew: true, personaId: 'street_king', modelSelection: { provider: 'opencode-go', model: 'DeepSeek-V4.1-Flash', reasoningEffort: 'high' } },
+    black: { createNew: true, personaId: 'old_gentle', modelSelection: { provider: 'opencode-go', model: 'DeepSeek-V4.1-Flash', reasoningEffort: 'low' } },
+    turnTimeoutMs: 15000,
+    maxMisses: 2,
+    moveDelayMs: 100,
+  });
+  assert.equal(started.status, 200);
+  const matchId = started.body.match.id;
+  assert.equal(started.body.match.seats.red.reasoningEffort, 'high');
+  assert.equal(started.body.match.seats.black.reasoningEffort, 'low');
+  assert.equal(selectedModelsLog[0].reasoningEffort, 'high');
+  assert.equal(selectedModelsLog[1].reasoningEffort, 'low');
+
+  let chatterFound = null;
+  for (let i = 0; i < 30; i++) {
+    await new Promise((r) => setTimeout(r, 80));
+    const d = await httpInvoke('GET', `/api/dsh-xiangqi/match?matchId=${encodeURIComponent(matchId)}`);
+    if (d.body.match.chatter.length >= 1) {
+      chatterFound = d.body.match.chatter[0];
+      break;
+    }
+  }
+  assert.ok(chatterFound, '应采集到红方发言');
+  assert.equal(chatterFound.reasoningEffort, 'high');
+  await httpInvoke('POST', '/api/dsh-xiangqi/match/delete', { matchId });
+
+  // 5) client.js wiring
+  const pkgRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+  const clientSrc = fs.readFileSync(path.join(pkgRoot, 'client', 'client.js'), 'utf8');
+  assert.ok(clientSrc.includes('function ModelEffortPicker'), 'client.js 应包含 ModelEffortPicker 组件');
+  assert.ok(clientSrc.includes('reasoningEffort'), 'client.js 应传递并展示 reasoningEffort');
+  assert.ok(clientSrc.includes('buildModelSelectionPayload'), 'client.js 应使用 buildModelSelectionPayload');
 });
 
 fs.rmSync(tmpDir, { recursive: true, force: true });

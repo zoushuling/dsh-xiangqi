@@ -1,5 +1,15 @@
 # 更新日志
 
+## [0.6.2] - 2026-12-28
+
+支持按模型供应商上报的思考强度动态选择推理等级，直通 DSH 原生 `selectModel` 接口。
+
+### 新增
+- **思考强度目录透传**：宿主 `listModels()` 透传 DSH `sessionController.modelCatalog()` 上报的思考强度元数据（`efforts` / `defaultEffort` / `reasoning` / `defaultKey`）。
+- **原生参数传递与持久化**：`normalizeModelSpec()` 与 `applyModelSelection()` 兼容字符串及带 `reasoningEffort` 的对象入参（空值自动省略），完整传递给 DSH 原生 `sessionController.selectModel()`，并在对局座位与机机发言流中持久化展示。
+- **前端 `ModelEffortPicker` 组件**：模型下拉框按供应商 `<optgroup>` 分组，切换模型自动重置思考强度并动态渲染该模型可选档位与描述（无可选档位时禁用提示），已覆盖右侧栏人机开局、大厅快速新建人机以及机机对战红黑双侧共 4 处表单。
+- **测试覆盖**：补齐带/不带 `reasoning.efforts` 模型的 mock 与断言，覆盖目录透传、多种 `modelSelection` 入参形态与机机红黑差异化思考强度（24 项测试全绿）。
+
 ## [0.6.1] - 2026-12-21
 
 兼容 DSH 客户端图形界面「插件 → + 添加插件」安装流程与 **Desktop (Electron) + Web** 双端运行时。
