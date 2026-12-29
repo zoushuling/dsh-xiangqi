@@ -652,6 +652,8 @@ window.__ModuleLoader__.load({
       modelLabelText = 'AI 模型',
       effortLabelText = '思考强度',
       compact = false,
+      modelsAvailable = true,
+      modelsError = '',
     }) {
       const safeModels = Array.isArray(models) ? models : [];
       const defaultOpt = defaultModel?.provider && defaultModel?.model
@@ -722,6 +724,15 @@ window.__ModuleLoader__.load({
               ),
             ),
           ),
+          modelsAvailable === false && safeModels.length === 0
+            ? h(
+                'div',
+                { className: 'xq-dim', style: { marginTop: 3, fontSize: 11 } },
+                modelsError
+                  ? `模型目录加载失败：${modelsError}`
+                  : '模型目录暂不可用，请点击「刷新」重试',
+              )
+            : null,
         ),
         efforts.length > 0
           ? h(
@@ -777,24 +788,28 @@ window.__ModuleLoader__.load({
       const [modelEffort, setModelEffort] = React.useState('');
       const [defaultModel, setDefaultModel] = React.useState(null);
       const [models, setModels] = React.useState([]);
+      const [modelsAvailable, setModelsAvailable] = React.useState(true);
+      const [modelsError, setModelsError] = React.useState('');
       const [showHistory, setShowHistory] = React.useState(false);
       const isVisible = tabInfo?.tab?.visible !== false;
       const eventTimerRef = React.useRef(null);
 
-      React.useEffect(() => {
-        let cancelled = false;
-        apiGet('/models')
-          .then((mod) => {
-            if (!cancelled) {
-              setModels(mod.options || []);
-              setDefaultModel(mod.default || null);
-            }
-          })
-          .catch(() => {});
-        return () => {
-          cancelled = true;
-        };
+      const loadModels = React.useCallback(async () => {
+        try {
+          const mod = await apiGet('/models');
+          setModels(mod.options || []);
+          setDefaultModel(mod.default || null);
+          setModelsAvailable(mod.available !== false);
+          setModelsError(mod.error || '');
+        } catch (e) {
+          setModelsAvailable(false);
+          setModelsError(e?.message || '请求失败');
+        }
       }, []);
+
+      React.useEffect(() => {
+        loadModels();
+      }, [loadModels]);
 
       const load = React.useCallback(async () => {
         try {
@@ -817,8 +832,11 @@ window.__ModuleLoader__.load({
       }, [sessionId, load]);
 
       React.useEffect(() => {
-        if (isVisible) load();
-      }, [isVisible, load]);
+        if (isVisible) {
+          load();
+          if (models.length === 0) loadModels();
+        }
+      }, [isVisible, load, loadModels, models.length]);
 
       React.useEffect(() => () => {
         if (eventTimerRef.current) clearTimeout(eventTimerRef.current);
@@ -943,7 +961,7 @@ window.__ModuleLoader__.load({
             'div',
             { className: 'xq-row' },
             h('button', { className: 'xq-btn', onClick: () => setFlipped((v) => !v) }, '翻转'),
-            h('button', { className: 'xq-btn', onClick: load, disabled: busy }, '刷新'),
+            h('button', { className: 'xq-btn', onClick: () => { load(); loadModels(); }, disabled: busy }, '刷新'),
           ),
         ),
         err ? h('div', { className: 'xq-err' }, err) : null,
@@ -981,6 +999,8 @@ window.__ModuleLoader__.load({
                   defaultOptionLabel: '跟随当前会话默认模型',
                   modelLabelText: 'AI 模型',
                   effortLabelText: '思考强度',
+                  modelsAvailable,
+                  modelsError,
                 }),
               ),
               h(
@@ -1091,6 +1111,8 @@ window.__ModuleLoader__.load({
       const [workspaces, setWorkspaces] = React.useState([]);
       const [defaultModel, setDefaultModel] = React.useState(null);
       const [models, setModels] = React.useState([]);
+      const [modelsAvailable, setModelsAvailable] = React.useState(true);
+      const [modelsError, setModelsError] = React.useState('');
       const [busy, setBusy] = React.useState(false);
       const [notice, setNotice] = React.useState('');
       const [flipped, setFlipped] = React.useState(false);
@@ -1125,20 +1147,22 @@ window.__ModuleLoader__.load({
       const [maxMisses, setMaxMisses] = React.useState(2);
       const [maxPlies, setMaxPlies] = React.useState(160);
 
-      React.useEffect(() => {
-        let cancelled = false;
-        apiGet('/models')
-          .then((mod) => {
-            if (!cancelled) {
-              setModels(mod.options || []);
-              setDefaultModel(mod.default || null);
-            }
-          })
-          .catch(() => {});
-        return () => {
-          cancelled = true;
-        };
+      const loadModels = React.useCallback(async () => {
+        try {
+          const mod = await apiGet('/models');
+          setModels(mod.options || []);
+          setDefaultModel(mod.default || null);
+          setModelsAvailable(mod.available !== false);
+          setModelsError(mod.error || '');
+        } catch (e) {
+          setModelsAvailable(false);
+          setModelsError(e?.message || '请求失败');
+        }
       }, []);
+
+      React.useEffect(() => {
+        loadModels();
+      }, [loadModels]);
 
       // 只拉取列表与元数据，绝不依赖 selectedMatchId，彻底避免旧闭包循环切换
       const loadMeta = React.useCallback(async () => {
@@ -1205,10 +1229,13 @@ window.__ModuleLoader__.load({
 
       const refreshAll = React.useCallback((payload) => {
         loadMeta();
+        if (!payload?.reason || payload.reason === 'manual') {
+          loadModels();
+        }
         if (!payload?.matchId || payload.matchId === selectedMatchIdRef.current || payload.reason === 'deleted' || payload.reason === 'poll') {
           setDetailTick((n) => n + 1);
         }
-      }, [loadMeta]);
+      }, [loadMeta, loadModels]);
 
       useXiangqiEvents(React.useCallback((payload) => {
         if (lobbyEventTimerRef.current) clearTimeout(lobbyEventTimerRef.current);
@@ -1420,6 +1447,8 @@ window.__ModuleLoader__.load({
                       modelLabelText: 'AI 模型',
                       effortLabelText: '思考强度',
                       compact: true,
+                      modelsAvailable,
+                      modelsError,
                     }),
                   ),
                   h('button', { className: 'xq-btn is-primary', style: { width: '100%' }, disabled: busy, onClick: () => startHumanDedicated() }, '新建专用象棋会话并开局'),
@@ -1429,7 +1458,7 @@ window.__ModuleLoader__.load({
                   { className: 'xq-card' },
                   h('div', { className: 'xq-between', style: { marginBottom: 8 } },
                     h('strong', null, `对局列表 (${matches.length})`),
-                    h('button', { className: 'xq-btn', onClick: refreshAll }, '刷新'),
+                    h('button', { className: 'xq-btn', onClick: () => refreshAll({ reason: 'manual' }) }, '刷新'),
                   ),
                   matches.length === 0
                     ? h('div', { className: 'xq-dim' }, '暂无对局记录')
@@ -1616,6 +1645,8 @@ window.__ModuleLoader__.load({
                     modelLabelText: '模型',
                     effortLabelText: '思考强度',
                     compact: true,
+                    modelsAvailable,
+                    modelsError,
                   }),
                 ),
                 // 黑方设置
@@ -1647,6 +1678,8 @@ window.__ModuleLoader__.load({
                     modelLabelText: '模型',
                     effortLabelText: '思考强度',
                     compact: true,
+                    modelsAvailable,
+                    modelsError,
                   }),
                 ),
               ),

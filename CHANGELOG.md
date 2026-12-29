@@ -1,5 +1,16 @@
 # 更新日志
 
+## [0.6.3] - 2026-12-29
+
+修复 DSH `0.4.0-rc.1` 升级后的模型/思考强度目录与工作区路径兼容问题。
+
+### 修复
+- **三层模型目录兼容**：`listModels()` 依次适配 `modelController.catalog()`（DSH `0.4.0+`）、`sessionController.modelCatalog()`（DSH `0.2.x`）与直接 `llm` + `agentDefaultModel` 注册表回退（单服务商异常不影响其他分组），彻底修复升级后模型与思考强度下拉框为空的问题。
+- **工作区目录兼容**：`listWorkspaces()` 兼容 DSH `0.4.0+` 的 `workspaceRegistry.environments.mainDirectory(defaultEnvironmentId)`，并修复查找默认象棋工作区时 `title || path` 短路漏查 `path` 的问题。
+- **兼容声明更新**：`engines.dsh` / `dsh.engines.dsh` / `dsh.compatibility.dsh` / `peerDependencies["@deepseek-ai/dsh"]` 扩展为 `>=0.2.0-rc.2 || >=0.2.1-rc.1 || >=0.2.2-rc.1 || >=0.3.0-rc.1 || >=0.4.0-rc.1`。
+- **前端刷新与提示**：`RightSidebarBody` 与 `LobbyPage` 抽出 `loadModels()`，点击「刷新」及面板重新可见且列表为空时自动重载模型目录；目录不可用时给出明确提示。
+- **测试覆盖**：新增 `0.4.0+` `modelController.catalog()`、`llm` 直读回退、`environments.mainDirectory()` 及 `0.4.0-rc.1` / `0.4.0` semver 断言（25 项测试全绿）。
+
 ## [0.6.2] - 2026-12-28
 
 支持按模型供应商上报的思考强度动态选择推理等级，直通 DSH 原生 `selectModel` 接口。

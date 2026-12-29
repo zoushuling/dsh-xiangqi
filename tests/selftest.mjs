@@ -339,11 +339,13 @@ await check('DSH 添加插件安装器与多语言详情元数据校验', async 
     /* CI 无全局 DSH，跳过 */
   }
   if (semver) {
-    for (const v of ['0.2.0-rc.2', '0.2.1-rc.5', '0.2.2-rc.5', '0.2.2', '0.3.0']) {
+    for (const v of ['0.2.0-rc.2', '0.2.1-rc.5', '0.2.2-rc.5', '0.2.2', '0.3.0', '0.4.0-rc.1', '0.4.0']) {
       assert.equal(semver.satisfies(v, pkg.engines.dsh, { includePrerelease: true }), true, `engines.dsh 应兼容 ${v}`);
     }
     assert.equal(semver.satisfies('0.2.2-rc.5', pkg.engines.dsh), true, 'strict semver 也应兼容 0.2.2-rc.5');
     assert.equal(semver.satisfies('0.2.2', pkg.engines.dsh), true, 'strict semver 也应兼容 0.2.2');
+    assert.equal(semver.satisfies('0.4.0-rc.1', pkg.engines.dsh), true, 'strict semver 也应兼容 0.4.0-rc.1');
+    assert.equal(semver.satisfies('0.4.0', pkg.engines.dsh), true, 'strict semver 也应兼容 0.4.0');
   }
 });
 
@@ -995,6 +997,113 @@ await check('思考强度目录透传、selectModel 传递及发言流/前端组
   assert.ok(clientSrc.includes('function ModelEffortPicker'), 'client.js 应包含 ModelEffortPicker 组件');
   assert.ok(clientSrc.includes('reasoningEffort'), 'client.js 应传递并展示 reasoningEffort');
   assert.ok(clientSrc.includes('buildModelSelectionPayload'), 'client.js 应使用 buildModelSelectionPayload');
+});
+
+await check('DSH 0.4.0+ 兼容：modelController.catalog、llm 回退与 environments.mainDirectory', async () => {
+  const store04 = new MatchStore(path.join(tmpDir, 'dsh04-compat'));
+  const persona04 = new PersonaBridge({ getSettings: () => null, store: store04 });
+
+  // 1) DSH 0.4.0+: sessionController 无 modelCatalog，改由 modelController.catalog 提供
+  const svcs04 = {
+    modelController: {
+      async catalog() {
+        return {
+          default: { provider: 'opencode-go', model: 'gemini-4-argon', reasoningEffort: 'medium' },
+          groups: [
+            {
+              id: 'opencode-go',
+              name: 'opencode-go',
+              models: [
+                {
+                  id: 'gemini-4-argon',
+                  name: 'Gemini 4 Argon',
+                  reasoning: {
+                    efforts: [
+                      { id: 'low', name: 'Low' },
+                      { id: 'medium', name: 'Medium' },
+                      { id: 'high', name: 'High' },
+                    ],
+                  },
+                },
+              ],
+            },
+          ],
+        };
+      },
+    },
+    sessionController: {},
+    workspaceRegistry: {
+      list() {
+        return [
+          { id: 'ws-1', title: '其他项目', defaultEnvironmentId: 'env-1' },
+          { id: 'ws-2', title: '我的棋局', defaultEnvironmentId: 'env-2' },
+        ];
+      },
+      environments: {
+        mainDirectory(envId) {
+          return envId === 'env-2' ? 'D:/工作表/网页小游戏/AI对话象棋' : 'D:/other';
+        },
+      },
+    },
+  };
+  const orch04 = new XiangqiOrchestrator({
+    store: store04,
+    personaBridge: persona04,
+    getService: (k) => svcs04[k] || null,
+    logger: { warn: () => {}, info: () => {} },
+  });
+  const m04 = await orch04.listModels();
+  assert.equal(m04.available, true);
+  assert.equal(m04.defaultKey, 'opencode-go::gemini-4-argon');
+  assert.equal(m04.options.length, 1);
+  assert.equal(m04.options[0].efforts.length, 3);
+
+  const ws04 = orch04.listWorkspaces();
+  assert.equal(ws04.available, true);
+  assert.equal(ws04.workspaces[1].path, 'D:/工作表/网页小游戏/AI对话象棋');
+  assert.equal(ws04.defaultWorkspaceId, 'ws-2');
+  orch04.dispose();
+
+  // 2) 直接 llm 注册表回退（无 modelController 也无 sessionController.modelCatalog）
+  const svcsLlm = {
+    agentDefaultModel: {
+      currentSelection: () => ({ provider: 'deepseek-official', model: 'deepseek-flash', reasoningEffort: 'high' }),
+    },
+    llm: {
+      listProviders: () => [
+        { id: 'deepseek-official', name: 'DeepSeek' },
+        { id: 'broken-provider', name: 'Broken' },
+      ],
+      async listModels(pid) {
+        if (pid === 'broken-provider') throw new Error('boom');
+        return [{ id: 'deepseek-flash', name: 'DeepSeek-V4.1-Flash' }];
+      },
+      async resolveModelInfo() {
+        return {
+          reasoning: {
+            defaultEffort: 'high',
+            efforts: [
+              { id: 'off', name: 'Off' },
+              { id: 'high', name: 'High' },
+            ],
+          },
+        };
+      },
+    },
+  };
+  const orchLlm = new XiangqiOrchestrator({
+    store: store04,
+    personaBridge: persona04,
+    getService: (k) => svcsLlm[k] || null,
+    logger: { warn: () => {}, info: () => {} },
+  });
+  const mLlm = await orchLlm.listModels();
+  assert.equal(mLlm.available, true);
+  assert.equal(mLlm.defaultKey, 'deepseek-official::deepseek-flash');
+  assert.equal(mLlm.options.length, 1);
+  assert.equal(mLlm.options[0].defaultEffort, 'high');
+  assert.equal(mLlm.options[0].efforts.length, 2);
+  orchLlm.dispose();
 });
 
 fs.rmSync(tmpDir, { recursive: true, force: true });
