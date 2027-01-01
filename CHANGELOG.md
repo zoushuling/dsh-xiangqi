@@ -1,5 +1,14 @@
 # 更新日志
 
+## [0.6.4] - 2027-01-01
+
+迁移为 npm 作用域包名 `@zoushuling/dsh-xiangqi`（无作用域 `dsh-xiangqi` 已被他人占位）。
+
+### 变更
+- **包名与模块 ID 更新**：将 `package.json` 的 `name`、`cordis.patch.yml` 的插件引用以及 `client/client.js` 中 `window.__ModuleLoader__.load` 的 `id` 同步更新为 `@zoushuling/dsh-xiangqi`。
+- **数据与路由完全兼容**：内部 API 路由前缀 `/api/dsh-xiangqi/*`、`PLUGIN_ID` 与本地对局存储目录 `$DSH_HOME/dsh-xiangqi` 保持不变，已有棋局无缝保留。
+- **文档与测试更新**：中英文 README 的 GUI / CLI 安装示例切换为 `@zoushuling/dsh-xiangqi`，并补充包名一致性断言。
+
 ## [0.6.3] - 2026-12-29
 
 修复 DSH `0.4.0-rc.1` 升级后的模型/思考强度目录与工作区路径兼容问题。

@@ -11,7 +11,7 @@
  */
 
 window.__ModuleLoader__.load({
-  id: 'dsh-xiangqi',
+  id: '@zoushuling/dsh-xiangqi',
   factory: (require) => {
     const React = require('react');
     const h = React.createElement;

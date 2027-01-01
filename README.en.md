@@ -19,10 +19,12 @@ Open **DeepSeek Harness (Desktop or Web UI) → Plugins → `+ Add plugin`**, en
   ```text
   /path/to/dsh-xiangqi
   ```
-- **npm package name (supports mainland China mirror once published to npm)**:
+- **npm scoped package name (recommended; supports mainland China mirror once published to npm)**:
   ```text
-  dsh-xiangqi
+  @zoushuling/dsh-xiangqi
   ```
+
+> Note: the unscoped `dsh-xiangqi` name is reserved by another package; `@zoushuling/dsh-xiangqi` is the official npm package name for this plugin.
 
 ### Option 2: CLI
 
@@ -32,8 +34,8 @@ dsh plugin add https://github.com/zoushuling/dsh-xiangqi
 # or shorthand
 dsh plugin add github:zoushuling/dsh-xiangqi
 
-# Install from npm (once published)
-dsh plugin add dsh-xiangqi
+# Install from npm (official scoped package)
+dsh plugin add @zoushuling/dsh-xiangqi
 
 # Target a specific profile (web or desktop)
 dsh plugin --profile web add https://github.com/zoushuling/dsh-xiangqi

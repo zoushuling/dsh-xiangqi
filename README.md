@@ -19,12 +19,12 @@ DeepSeek Harness（DSH）生态下的中国象棋原生插件（**Web & Desktop 
   ```text
   D:\工作表\网页小游戏\dsh-xiangqi
   ```
-- **npm 包名（发布到 npm 后支持「中国大陆镜像源」）**：
+- **npm 作用域包名（官方推荐，发布到 npm 后支持「中国大陆镜像源」）**：
   ```text
-  dsh-xiangqi
+  @zoushuling/dsh-xiangqi
   ```
 
-> 提示：通过 GitHub 仓库安装时需本机可访问 GitHub（或已配置 Git 代理）；如需使用国内镜像源，请待包发布至 npm 后直接填写 `dsh-xiangqi`。
+> 提示：无作用域的 `dsh-xiangqi` 已被他人占位，本插件的官方 npm 包名为 `@zoushuling/dsh-xiangqi`；通过 GitHub 仓库安装时需本机可访问 GitHub（或已配置 Git 代理），使用国内镜像源请直接填写 `@zoushuling/dsh-xiangqi`。
 
 ### 方式二：命令行安装
 
@@ -34,8 +34,8 @@ dsh plugin add https://github.com/zoushuling/dsh-xiangqi
 # 或简写
 dsh plugin add github:zoushuling/dsh-xiangqi
 
-# 从 npm 安装（发布后可用）
-dsh plugin add dsh-xiangqi
+# 从 npm 安装（官方作用域包名）
+dsh plugin add @zoushuling/dsh-xiangqi
 
 # 指定 profile（如 web 或 desktop）
 dsh plugin --profile web add https://github.com/zoushuling/dsh-xiangqi

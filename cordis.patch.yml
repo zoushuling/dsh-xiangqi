@@ -3,7 +3,7 @@
 # 2. 注册专用象棋 Agent Preset（id: xiangqi），仅挂载轻量人设与上下文压缩，不挂编码工具，显著降低每轮 Token 消耗
 - insert:
     - id: dsh-xiangqi
-      name: dsh-xiangqi
+      name: '@zoushuling/dsh-xiangqi'
     - id: preset-xiangqi
       name: '@deepseek-ai/dsh-agent-preset'
       config:

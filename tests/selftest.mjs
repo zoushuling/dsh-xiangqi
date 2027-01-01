@@ -306,10 +306,13 @@ await check('插件元数据与依赖声明正确（Desktop 不强依赖 webServ
 await check('DSH 添加插件安装器与多语言详情元数据校验', async () => {
   const pkgRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
   const pkg = JSON.parse(fs.readFileSync(path.join(pkgRoot, 'package.json'), 'utf8'));
+  assert.equal(pkg.name, '@zoushuling/dsh-xiangqi', '包名应为作用域包 @zoushuling/dsh-xiangqi');
   assert.equal(pkg.private, false);
   assert.equal(pkg.publishConfig?.access, 'public');
   assert.equal(pkg.dsh?.manifestVersion, 1);
   assert.ok(pkg.dsh?.bundle?.patch && fs.existsSync(path.join(pkgRoot, pkg.dsh.bundle.patch)));
+  const patchSrc = fs.readFileSync(path.join(pkgRoot, pkg.dsh.bundle.patch), 'utf8');
+  assert.ok(patchSrc.includes("name: '@zoushuling/dsh-xiangqi'"), 'cordis.patch.yml 应引用 @zoushuling/dsh-xiangqi');
   assert.ok(pkg.icon && fs.existsSync(path.join(pkgRoot, pkg.icon)));
   assert.ok(fs.statSync(path.join(pkgRoot, pkg.icon)).size <= 256 * 1024);
 
@@ -327,6 +330,7 @@ await check('DSH 添加插件安装器与多语言详情元数据校验', async 
   }
 
   const clientSrc = fs.readFileSync(path.join(pkgRoot, 'client', 'client.js'), 'utf8');
+  assert.ok(clientSrc.includes("id: '@zoushuling/dsh-xiangqi'"), 'client.js 模块加载 ID 应与包名一致');
   assert.ok(clientSrc.includes("const API = 'api/dsh-xiangqi';"), 'client.js 应使用文档相对 API 路径');
   assert.ok(clientSrc.includes('__DSH_TRANSPORT__'), 'client.js 应兼容 Desktop __DSH_TRANSPORT__.fetch');
 
